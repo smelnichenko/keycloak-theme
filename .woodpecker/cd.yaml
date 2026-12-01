@@ -1,8 +1,11 @@
-# CD: Build Keycloak image with custom theme and deploy via Argo CD
+# CD: build the Keycloak image with the custom theme and push it under the commit's short sha. Nothing here deploys it.
+# A manual run on a branch does the same: the way a change to the build is proven before its merge (no pull-request
+# pipeline in this repo).
 
 when:
   - branch: main
     event: push
+  - event: manual
 
 clone:
   - name: git
@@ -16,31 +19,29 @@ clone:
         securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000 }
 
 steps:
+  # BuildKit, rootless (ci-tools' buildkit image, under the node's ci-buildkit AppArmor and seccomp profiles - the only
+  # namespace and pods allowed them), its layer cache in the registry (every stage's layers: mode=max)
   - name: push-image
-    image: gcr.io/kaniko-project/executor:debug
+    image: git.pmon.dev/schnappy/buildkit:latest
+    pull: true
     commands:
+      - mkdir -p "$HOME/.docker"
       - |
-        for i in $(seq 1 60); do
-          wget --no-check-certificate -q -O /dev/null -S --timeout=2 https://git.pmon.dev/v2/ 2>&1 | grep -q "HTTP/" && break
-          sleep 1
-        done
-      - mkdir -p /kaniko/.docker
-      - |
-        echo "{\"auths\":{\"git.pmon.dev\":{\"username\":\"$REGISTRY_USER\",\"password\":\"$REGISTRY_TOKEN\"}}}" > /kaniko/.docker/config.json
-      - GIT_HASH=$(echo "$CI_COMMIT_SHA" | cut -c1-7)
-      - |
-        /kaniko/executor \
-          --context=. \
-          --dockerfile=Dockerfile \
-          --destination=git.pmon.dev/schnappy/keycloak-theme:$GIT_HASH \
-          --skip-tls-verify-registry=git.pmon.dev \
-          --registry-mirror=nexus.pmon.dev:8082 \
-          --insecure-registry=nexus.pmon.dev:8082 \
-          --cache=true \
-          --cache-repo=git.pmon.dev/schnappy/keycloak-theme/cache
+        echo "{\"auths\":{\"git.pmon.dev\":{\"username\":\"$REGISTRY_USER\",\"password\":\"$REGISTRY_TOKEN\"}}}" > "$HOME/.docker/config.json"
+      - >-
+        buildctl-daemonless.sh build --frontend dockerfile.v0 --local context=. --local dockerfile=.
+        --output type=image,name=git.pmon.dev/schnappy/keycloak-theme:$(echo "$CI_COMMIT_SHA" | cut -c1-7),push=true
+        --export-cache type=registry,ref=git.pmon.dev/schnappy/keycloak-theme/cache:buildkit,mode=max
+        --import-cache type=registry,ref=git.pmon.dev/schnappy/keycloak-theme/cache:buildkit
+        --progress plain
     backend_options:
       kubernetes:
-        securityContext: { runAsNonRoot: false, runAsUser: 0, runAsGroup: 0 }  # Kaniko builds as root - root only inside its user namespace
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          apparmorProfile: { type: Localhost, localhostProfile: ci-buildkit }
+          seccompProfile: { type: Localhost, localhostProfile: ci-buildkit.json }
         secrets:
           - name: woodpecker-ci-secrets
             key: registry_user
