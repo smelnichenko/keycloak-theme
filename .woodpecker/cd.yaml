@@ -20,7 +20,8 @@ clone:
 
 steps:
   # BuildKit, rootless (ci-tools' buildkit image, under the node's ci-buildkit AppArmor and seccomp profiles - the only
-  # namespace and pods allowed them), its layer cache in the registry (every stage's layers: mode=max)
+  # namespace and pods allowed them), its layer cache in the registry (every stage's layers: mode=max; a failed cache
+  # write never fails the build - Forgejo refused one once, in game-scp)
   - name: push-image
     image: git.pmon.dev/schnappy/buildkit:latest
     pull: true
@@ -31,7 +32,7 @@ steps:
       - >-
         buildctl-daemonless.sh build --frontend dockerfile.v0 --local context=. --local dockerfile=.
         --output type=image,name=git.pmon.dev/schnappy/keycloak-theme:$(echo "$CI_COMMIT_SHA" | cut -c1-7),push=true
-        --export-cache type=registry,ref=git.pmon.dev/schnappy/keycloak-theme/cache:buildkit,mode=max
+        --export-cache type=registry,ref=git.pmon.dev/schnappy/keycloak-theme/cache:buildkit,mode=max,ignore-error=true
         --import-cache type=registry,ref=git.pmon.dev/schnappy/keycloak-theme/cache:buildkit
         --progress plain
     backend_options:
